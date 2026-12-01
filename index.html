@@ -1,0 +1,667 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Detector de Gestos con TensorFlow.js</title>
+  <link rel="icon" href="data:,">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+
+  <style>
+    :root {
+      --bg: #f3eee3;
+      --ink: #111111;
+      --paper: #ffffff;
+      --orange: #ff6b4a;
+      --yellow: #ffd23f;
+      --blue: #4d6bff;
+      --bw: 3px;
+      --radius: 22px;
+      --shadow: 6px 6px 0 var(--ink);
+      --font: "Space Grotesk", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+      --mono: "Space Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: var(--font);
+      color: var(--ink);
+      background-color: var(--bg);
+      background-image: radial-gradient(rgba(17, 17, 17, .16) 1.2px, transparent 1.4px);
+      background-size: 24px 24px;
+    }
+
+    .app {
+      --accent: #ffffff;           /* color del gesto detectado (lo cambia el JS) */
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: clamp(16px, 3vw, 36px);
+    }
+
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+    }
+
+    /* ---------- Encabezado ---------- */
+    .top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 20px;
+      flex-wrap: wrap;
+      margin-bottom: clamp(18px, 3vw, 30px);
+    }
+
+    .pill {
+      display: inline-block;
+      margin-bottom: 14px;
+      padding: 6px 14px;
+      font: 700 .72rem/1 var(--mono);
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      background: var(--paper);
+      border: 2px solid var(--ink);
+      border-radius: 999px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(2rem, 5.2vw, 3.5rem);
+      line-height: 1.08;
+      letter-spacing: -.03em;
+      font-weight: 700;
+    }
+
+    .hl {
+      display: inline-block;
+      margin-top: .08em;
+      padding: 0 .25em .06em;
+      color: #fff;
+      background: var(--ink);
+      border-radius: .18em;
+    }
+
+    .legend { display: flex; gap: 12px; }
+
+    .chip {
+      display: grid;
+      place-items: center;
+      width: 44px;
+      height: 44px;
+      font-size: 1.3rem;
+      background: var(--c);
+      border: var(--bw) solid var(--ink);
+      border-radius: 12px;
+      box-shadow: 3px 3px 0 var(--ink);
+      transition: transform .15s ease, box-shadow .15s ease;
+    }
+    .chip.active { transform: translate(-2px, -2px); box-shadow: 5px 5px 0 var(--ink); }
+
+    /* ---------- Rejilla principal ---------- */
+    .grid {
+      display: grid;
+      grid-template-columns: 5fr 6fr;
+      gap: clamp(16px, 2.4vw, 28px);
+      align-items: stretch;
+    }
+
+    .card {
+      background: var(--paper);
+      border: var(--bw) solid var(--ink);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 16px;
+    }
+
+    /* ---------- Tarjeta de cámara ---------- */
+    .cam { display: flex; flex-direction: column; }
+
+    .cam-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+      font: 700 .72rem/1 var(--mono);
+      letter-spacing: .08em;
+      text-transform: uppercase;
+    }
+
+    #latency { text-transform: none; }
+
+    .live { display: inline-flex; align-items: center; gap: 8px; }
+    .live i {
+      width: 9px; height: 9px; border-radius: 50%;
+      background: #9a9a9a;
+    }
+    .app.is-live .live i { background: #e5352b; animation: pulso 1.2s ease-in-out infinite; }
+
+    @keyframes pulso {
+      0%, 100% { opacity: 1; }
+      50%      { opacity: .35; }
+    }
+
+    .viewport {
+      position: relative;
+      aspect-ratio: 1 / 1;
+      overflow: hidden;
+      background: #1c1c1c;
+      border: var(--bw) solid var(--ink);
+      border-radius: 16px;
+    }
+
+    #webcam-container { position: absolute; inset: 0; }
+    #webcam-container canvas {
+      display: block;
+      width: 100% !important;
+      height: 100% !important;
+      object-fit: cover;
+    }
+
+    .placeholder {
+      position: absolute; inset: 0;
+      display: grid; place-items: center;
+      padding: 24px;
+      text-align: center;
+      color: #cfcfcf;
+      font: 400 .82rem/1.5 var(--mono);
+    }
+    .placeholder b { display: block; margin-bottom: 6px; font-size: 2rem; }
+    .app.is-live .placeholder { display: none; }
+
+    /* Esquinas de enfoque: toman el color del gesto */
+    .corner {
+      position: absolute;
+      width: 28px; height: 28px;
+      border: 0 solid var(--accent);
+      transition: border-color .2s ease;
+      pointer-events: none;
+    }
+    .corner.tl { top: 14px;    left: 14px;  border-top-width: 4px;    border-left-width: 4px;  border-top-left-radius: 6px; }
+    .corner.tr { top: 14px;    right: 14px; border-top-width: 4px;    border-right-width: 4px; border-top-right-radius: 6px; }
+    .corner.bl { bottom: 14px; left: 14px;  border-bottom-width: 4px; border-left-width: 4px;  border-bottom-left-radius: 6px; }
+    .corner.br { bottom: 14px; right: 14px; border-bottom-width: 4px; border-right-width: 4px; border-bottom-right-radius: 6px; }
+
+    .btn {
+      width: 100%;
+      margin-top: 14px;
+      padding: 14px 16px;
+      font: 700 1rem/1 var(--font);
+      color: #fff;
+      background: var(--ink);
+      border: var(--bw) solid var(--ink);
+      border-radius: 14px;
+      box-shadow: 0 4px 0 var(--ink);
+      cursor: pointer;
+      transition: transform .1s ease, box-shadow .1s ease;
+    }
+    .btn:hover { transform: translateY(-1px); box-shadow: 0 5px 0 var(--ink); }
+    .btn:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--ink); }
+    .btn:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; }
+    .btn:disabled { opacity: .7; cursor: progress; transform: none; }
+
+    .btn.is-active { color: var(--ink); background: #efe9dc; }
+    .btn.is-active .dot { color: #e5352b; }
+    .btn .on-hover { display: none; }
+    .btn.is-active:hover .label,
+    .btn.is-active:focus-visible .label { display: none; }
+    .btn.is-active:hover .on-hover,
+    .btn.is-active:focus-visible .on-hover { display: inline; }
+
+    .msg {
+      margin: 12px 0 0;
+      padding: 10px 12px;
+      font-size: .85rem;
+      line-height: 1.4;
+      background: #ffe3dc;
+      border: 2px solid var(--ink);
+      border-radius: 12px;
+    }
+    .msg[hidden] { display: none; }
+
+    /* ---------- Columna derecha ---------- */
+    .right { display: flex; flex-direction: column; gap: clamp(14px, 2vw, 22px); }
+
+    .result {
+      display: flex;
+      align-items: center;
+      gap: clamp(14px, 2.4vw, 24px);
+      padding: clamp(16px, 2.4vw, 24px);
+      background: var(--accent);
+      border: var(--bw) solid var(--ink);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      transition: background-color .2s ease;
+    }
+
+    .ring { position: relative; flex: none; width: 112px; height: 112px; }
+    .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+    .ring circle { fill: none; stroke-width: 10; }
+    .ring .track { stroke: rgba(17, 17, 17, .16); }
+    .ring .bar {
+      stroke: var(--ink);
+      stroke-linecap: round;
+      transition: stroke-dashoffset .2s ease;
+    }
+    .ring .face {
+      position: absolute; inset: 21px;
+      display: grid; place-items: center;
+      font-size: 2rem;
+      background: var(--paper);
+      border: var(--bw) solid var(--ink);
+      border-radius: 50%;
+    }
+
+    .result-text { min-width: 0; }
+    .result-text small {
+      display: block;
+      margin-bottom: 6px;
+      font: 700 .7rem/1 var(--mono);
+      letter-spacing: .14em;
+      text-transform: uppercase;
+    }
+    .result-text strong {
+      display: block;
+      font-size: clamp(2rem, 5vw, 3.1rem);
+      line-height: 1;
+      letter-spacing: -.03em;
+      overflow-wrap: anywhere;
+    }
+    .result-text span {
+      display: block;
+      margin-top: 8px;
+      font: 400 .85rem/1.3 var(--mono);
+    }
+
+    .classes {
+      --cols: 3;
+      flex: 1;
+      display: grid;
+      grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+      gap: clamp(10px, 1.6vw, 16px);
+      min-height: 190px;
+    }
+
+    .class-card {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow: hidden;
+      padding: 14px;
+      background: var(--paper);
+      border: var(--bw) solid var(--ink);
+      border-radius: 18px;
+      box-shadow: 3px 3px 0 var(--ink);
+      transition: transform .15s ease, box-shadow .15s ease, background-color .15s ease;
+    }
+    .class-card .fill {
+      position: absolute; left: 0; right: 0; bottom: 0;
+      height: 0;
+      background: var(--c);
+      transition: height .18s ease;
+    }
+    .class-card > :not(.fill) { position: relative; }
+    .class-card .emoji { font-size: 1.6rem; line-height: 1; }
+    .class-card .cname { display: block; font-weight: 700; font-size: 1rem; overflow-wrap: anywhere; }
+    .class-card .cpct  { display: block; margin-top: 2px; font: 400 .78rem/1 var(--mono); }
+    .class-card.active {
+      background: var(--c);
+      transform: translate(-3px, -5px);
+      box-shadow: 6px 8px 0 var(--ink);
+    }
+
+    .meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      font: 400 .72rem/1 var(--mono);
+    }
+    .meta b {
+      display: inline-block;
+      margin-left: 6px;
+      padding: 3px 7px;
+      color: #fff;
+      background: var(--ink);
+      border-radius: 5px;
+      font-weight: 700;
+      text-transform: lowercase;
+    }
+
+    footer {
+      margin-top: clamp(18px, 3vw, 30px);
+      text-align: center;
+      font: 400 .74rem/1.4 var(--mono);
+    }
+
+    /* ---------- Responsive ---------- */
+    @media (max-width: 860px) {
+      .grid { grid-template-columns: 1fr; }
+      .legend { display: none; }
+      .classes { min-height: 160px; }
+    }
+
+    @media (max-width: 480px) {
+      .ring { width: 88px; height: 88px; }
+      .ring .face { inset: 16px; font-size: 1.5rem; }
+      .class-card { padding: 10px; }
+      .meta { justify-content: center; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; animation: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <main class="app" id="app">
+
+    <header class="top">
+      <div>
+        <span class="pill">Lab 06 · Teachable Machine</span>
+        <h1>Detector de Gestos<br>con <span class="hl">TensorFlow.js</span></h1>
+      </div>
+      <div class="legend" aria-hidden="true">
+        <span class="chip" data-key="piedra" style="--c: var(--orange)">✊</span>
+        <span class="chip" data-key="papel"  style="--c: var(--yellow)">✋</span>
+        <span class="chip" data-key="tijera" style="--c: var(--blue)">✌️</span>
+      </div>
+    </header>
+
+    <section class="grid">
+
+      <!-- Cámara -->
+      <article class="card cam">
+        <div class="cam-top">
+          <span class="live"><i></i> En vivo</span>
+          <span id="latency">-- ms</span>
+        </div>
+
+        <div class="viewport">
+          <div id="webcam-container"></div>
+          <div class="placeholder">
+            <div><b>📷</b>Cámara apagada.<br>Pulsa el botón para empezar.</div>
+          </div>
+          <span class="corner tl"></span><span class="corner tr"></span>
+          <span class="corner bl"></span><span class="corner br"></span>
+        </div>
+
+        <button type="button" class="btn" id="btn-cam">
+          <span class="label">▶ Iniciar cámara y modelo</span>
+          <span class="on-hover">■ Detener cámara</span>
+        </button>
+        <p class="msg" id="msg" role="alert" hidden></p>
+      </article>
+
+      <!-- Resultados -->
+      <div class="right">
+        <article class="result" id="result">
+          <div class="ring">
+            <svg viewBox="0 0 112 112" aria-hidden="true">
+              <circle class="track" cx="56" cy="56" r="46"></circle>
+              <circle class="bar" id="ring-bar" cx="56" cy="56" r="46"></circle>
+            </svg>
+            <div class="face" id="result-emoji" aria-hidden="true">🎯</div>
+          </div>
+          <div class="result-text">
+            <small>Gesto detectado</small>
+            <strong id="result-name">—</strong>
+            <span id="result-conf">Esperando cámara…</span>
+          </div>
+        </article>
+
+        <div class="classes" id="label-container"></div>
+
+        <div class="meta">
+          <span>Motor<b id="engine">—</b></span>
+          <span id="n-classes">3 clases</span>
+          <span>cada <span id="interval">150</span> ms</span>
+        </div>
+      </div>
+    </section>
+
+    <footer>Todo se procesa en tu navegador — ninguna imagen sale de tu PC</footer>
+    <span class="sr-only" id="anuncio" aria-live="polite"></span>
+  </main>
+
+  <!-- Librerías de TensorFlow.js y Teachable Machine (versiones compatibles) -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8/dist/teachablemachine-image.min.js"></script>
+
+  <script>
+    (() => {
+      "use strict";
+
+      // ---------- Configuración ----------
+      const URL_MODELO = "./my_model/";   // carpeta con model.json, metadata.json y weights.bin
+      const INTERVALO_MS = 150;           // cada cuánto se clasifica (la cámara se dibuja en cada frame)
+      const TAM_CAMARA = 320;             // lado del canvas de la cámara (px)
+      const RADIO = 46;
+      const CIRCUNFERENCIA = 2 * Math.PI * RADIO;
+
+      // Emoji y color por gesto. Se reconocen por el nombre de la clase.
+      const ESTILOS = [
+        { claves: ["piedra", "rock"],     emoji: "✊",  color: "#ff6b4a" },
+        { claves: ["papel", "paper"],     emoji: "✋",  color: "#ffd23f" },
+        { claves: ["tijera", "scissor"],  emoji: "✌️", color: "#4d6bff" }
+      ];
+      const COLORES_RESPALDO = ["#37d67a", "#ff7ad9", "#9b7bff", "#2ec4f1", "#ff9f1c"];
+
+      function estiloPara(nombre, indice) {
+        const limpio = String(nombre).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+        const conocido = ESTILOS.find(e => e.claves.some(c => limpio.includes(c)));
+        return conocido || { claves: [], emoji: "🤖", color: COLORES_RESPALDO[indice % COLORES_RESPALDO.length] };
+      }
+
+      // ---------- Elementos ----------
+      const $ = id => document.getElementById(id);
+      const app = $("app");
+      const btn = $("btn-cam");
+      const msg = $("msg");
+      const contenedorCamara = $("webcam-container");
+      const labelContainer = $("label-container");
+      const latencia = $("latency");
+      const motor = $("engine");
+      const nClases = $("n-classes");
+      const resultName = $("result-name");
+      const resultConf = $("result-conf");
+      const resultEmoji = $("result-emoji");
+      const ringBar = $("ring-bar");
+      const anuncio = $("anuncio");
+      const chips = [...document.querySelectorAll(".chip")];
+
+      ringBar.style.strokeDasharray = CIRCUNFERENCIA;
+      $("interval").textContent = INTERVALO_MS;
+
+      // ---------- Estado ----------
+      let model = null;
+      let webcam = null;
+      let tarjetas = [];
+      let activa = false;
+      let prediciendo = false;
+      let ultimaPrediccion = 0;
+      let rafId = null;
+      let ultimoMejor = -1;
+
+      // ---------- Interfaz ----------
+      function crearTarjetas(nombres) {
+        labelContainer.replaceChildren();
+        labelContainer.style.setProperty("--cols", nombres.length);
+        nClases.textContent = `${nombres.length} ${nombres.length === 1 ? "clase" : "clases"}`;
+
+        tarjetas = nombres.map((nombre, i) => {
+          const estilo = estiloPara(nombre, i);
+          const el = document.createElement("div");
+          el.className = "class-card";
+          el.style.setProperty("--c", estilo.color);
+          el.innerHTML =
+            '<div class="fill"></div>' +
+            '<span class="emoji"></span>' +
+            '<div><span class="cname"></span><span class="cpct">0.0%</span></div>';
+          el.querySelector(".emoji").textContent = estilo.emoji;
+          el.querySelector(".cname").textContent = nombre;
+          labelContainer.appendChild(el);
+          return {
+            el, estilo,
+            fill: el.querySelector(".fill"),
+            pct: el.querySelector(".cpct")
+          };
+        });
+      }
+
+      function reiniciarVista() {
+        app.style.setProperty("--accent", "#ffffff");
+        resultName.textContent = "—";
+        resultConf.textContent = "Esperando cámara…";
+        resultEmoji.textContent = "🎯";
+        ringBar.style.strokeDashoffset = CIRCUNFERENCIA;
+        latencia.textContent = "-- ms";
+        ultimoMejor = -1;
+        chips.forEach(c => c.classList.remove("active"));
+        tarjetas.forEach(t => {
+          t.el.classList.remove("active");
+          t.fill.style.height = "0";
+          t.pct.textContent = "0.0%";
+        });
+      }
+
+      function ponerBoton(estado) {
+        btn.disabled = estado === "cargando";
+        btn.classList.toggle("is-active", estado === "activa");
+        const etiqueta = btn.querySelector(".label");
+        if (estado === "cargando") etiqueta.textContent = "Cargando modelo…";
+        else if (estado === "activa") etiqueta.innerHTML = '<span class="dot">●</span> Cámara activa';
+        else etiqueta.textContent = "▶ Iniciar cámara y modelo";
+      }
+
+      function mostrarError(texto) {
+        msg.textContent = texto;
+        msg.hidden = false;
+      }
+
+      function mensajeDeError(e) {
+        if (e && e.name === "NotAllowedError") return "Permiso de cámara denegado. Habilítalo en el candado de la barra de direcciones y vuelve a intentar.";
+        if (e && e.name === "NotFoundError") return "No se encontró ninguna cámara conectada.";
+        if (e && e.name === "NotReadableError") return "La cámara está siendo usada por otra aplicación.";
+        if (typeof tmImage === "undefined") return "No se pudieron cargar las librerías de TensorFlow.js / Teachable Machine. Revisa tu conexión a internet.";
+        return "No se pudo cargar el modelo. Revisa que la carpeta my_model/ (model.json, metadata.json y weights.bin) esté junto a este archivo y que abras la página desde un servidor local (por ejemplo http://localhost/…), no con doble clic.";
+      }
+
+      // ---------- Cámara y modelo ----------
+      async function iniciar() {
+        if (activa) return detener();
+
+        msg.hidden = true;
+        ponerBoton("cargando");
+
+        try {
+          if (typeof tmImage === "undefined") throw new Error("tmImage no disponible");
+
+          // 1. Cargar el modelo exportado con Teachable Machine (solo la primera vez)
+          if (!model) {
+            model = await tmImage.load(URL_MODELO + "model.json", URL_MODELO + "metadata.json");
+            crearTarjetas(model.getClassLabels());
+          }
+          motor.textContent = (window.tf && tf.getBackend && tf.getBackend()) || "—";
+
+          // 2. Configurar y encender la cámara web (efecto espejo activado)
+          webcam = new tmImage.Webcam(TAM_CAMARA, TAM_CAMARA, true);
+          await webcam.setup();
+          await webcam.play();
+
+          contenedorCamara.replaceChildren(webcam.canvas);
+          activa = true;
+          app.classList.add("is-live");
+          ponerBoton("activa");
+          rafId = requestAnimationFrame(loop);
+        } catch (e) {
+          console.error(e);
+          if (webcam) { try { webcam.stop(); } catch (_) {} webcam = null; }
+          ponerBoton("inactiva");
+          mostrarError(mensajeDeError(e));
+        }
+      }
+
+      function detener() {
+        activa = false;
+        cancelAnimationFrame(rafId);
+        if (webcam) { try { webcam.stop(); } catch (_) {} webcam = null; }
+        contenedorCamara.replaceChildren();
+        app.classList.remove("is-live");
+        ponerBoton("inactiva");
+        reiniciarVista();
+      }
+
+      function loop(ahora) {
+        if (!activa) return;
+        webcam.update();                                   // dibuja el frame actual
+        if (!prediciendo && ahora - ultimaPrediccion >= INTERVALO_MS) {
+          ultimaPrediccion = ahora;
+          predecir();
+        }
+        rafId = requestAnimationFrame(loop);
+      }
+
+      async function predecir() {
+        prediciendo = true;
+        const t0 = performance.now();
+        try {
+          const predicciones = await model.predict(webcam.canvas);
+          if (!activa) return;
+          latencia.textContent = Math.round(performance.now() - t0) + " ms";
+          actualizar(predicciones);
+        } catch (e) {
+          console.error(e);
+        } finally {
+          prediciendo = false;
+        }
+      }
+
+      function actualizar(predicciones) {
+        let mejor = 0;
+        predicciones.forEach((p, i) => {
+          if (p.probability > predicciones[mejor].probability) mejor = i;
+        });
+
+        predicciones.forEach((p, i) => {
+          const t = tarjetas[i];
+          if (!t) return;
+          const porcentaje = (p.probability * 100).toFixed(1);
+          t.fill.style.height = porcentaje + "%";
+          t.pct.textContent = porcentaje + "%";
+          t.el.classList.toggle("active", i === mejor);
+        });
+
+        const top = predicciones[mejor];
+        const estilo = tarjetas[mejor].estilo;
+
+        app.style.setProperty("--accent", estilo.color);
+        resultName.textContent = top.className;
+        resultConf.textContent = (top.probability * 100).toFixed(1) + "% de confianza";
+        resultEmoji.textContent = estilo.emoji;
+        ringBar.style.strokeDashoffset = CIRCUNFERENCIA * (1 - top.probability);
+
+        chips.forEach(c => c.classList.toggle("active", estilo.claves[0] === c.dataset.key));
+
+        if (mejor !== ultimoMejor) {                       // avisa a lectores de pantalla solo al cambiar
+          ultimoMejor = mejor;
+          anuncio.textContent = "Gesto detectado: " + top.className;
+        }
+      }
+
+      // ---------- Arranque ----------
+      crearTarjetas(["Piedra", "Papel", "Tijera"]);        // vista previa hasta cargar el modelo real
+      btn.addEventListener("click", iniciar);
+      window.addEventListener("pagehide", detener);
+    })();
+  </script>
+</body>
+</html>
